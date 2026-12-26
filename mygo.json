@@ -1,31 +1,23 @@
 {
-  "name": "bowel",
-  "identifier": "dev.moho.app",
+  "name": "BowelLocal",
+  "identifier": "com.karte796.bowellocal",
   "version": "0.5.11",
   "out": "build",
-  "urlSchemes": [
-    "bowel"
-  ],
-  "optionalUrlSchemes": [
-    "clash"
-  ],
-  "updates": {
-    "publicKey": "swwtdEhMxc+h4Tt910EY87sEMQu3Oe3I+ZFScLiu4dE=",
-    "github": "21stware/bowel"
-  },
   "linux": {
     "comment": "A desktop client for mihomo",
     "webview": false
   },
   "macos": {
     "icon": "assets/icon/AppIcon.icon",
-    "signingIdentity": "Developer ID Application: Willingforce LLC (939CP8MJL6)",
+    "signingIdentity": "-",
     "entitlements": "entitlements.plist",
     "helperEntitlements": {
       "bin/dev.moho.app.core.bin": "core.entitlements.plist"
     },
     "infoPlist": {
-      "NSCameraUsageDescription": "bowel 用摄像头扫描订阅或节点的二维码。"
+      "NSCameraUsageDescription": "bowel 用摄像头扫描订阅或节点的二维码。",
+      "NSLocationUsageDescription": "仅在启用 Wi-Fi 切换时读取网络名称，用于选择当前路由组的出口。",
+      "NSLocationWhenInUseUsageDescription": "仅在启用 Wi-Fi 切换时读取网络名称，用于选择当前路由组的出口。"
     }
   },
   "ios": {

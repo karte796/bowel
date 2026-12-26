@@ -25,6 +25,8 @@ var Modes = []string{ModeAuto, ModeOrder, ModeFixed}
 // Policy is how a route group chooses its node. Each strategy keeps its
 // settings while another is in use.
 type Policy struct {
+	WiFiSSID string `json:"wifiSSID,omitempty"`
+
 	// Mode is empty until the core has said what the group was on before
 	// this field existed (see App.adoptSelections); until then it acts as
 	// ModeAuto.
@@ -822,6 +824,7 @@ func (p *Plan) SetLocked(id string, on bool) bool {
 	g.Locked = on
 	if on {
 		g.Policy.Direct, g.Policy.Follow = false, false
+		g.Policy.WiFiSSID = ""
 	}
 	return true
 }

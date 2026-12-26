@@ -243,9 +243,17 @@ type switchNote struct {
 const switchShow = time.Minute
 
 func newApp() (*App, error) {
+	localBuild := wifiAvailable && mygo.App.Name() == "BowelLocal"
+	if localBuild {
+		core.LocalDNSPort = devDNSPort
+	}
+
 	data, err := mygo.App.Path(mygo.PathUserData)
 	if err != nil {
 		return nil, err
+	}
+	if localBuild && filepath.Base(data) != "BowelLocal" {
+		return nil, fmt.Errorf("refusing to open a shared data directory")
 	}
 	migrateData(data)
 	migrateFlutter(data) // Android: the Flutter app's, which this one updates
@@ -345,6 +353,9 @@ func newApp() (*App, error) {
 	cm.OnLoaded = func() { go a.coreLoaded() }
 	cm.OnLog = a.mon.Feed // the log of a core Spawn started: see onCoreStatus
 	a.mon.OnTick(a.onTick)
+	if localBuild && fresh && !mygo.IsDev() {
+		a.separateFromRelease()
+	}
 	return a, nil
 }
 
@@ -464,6 +475,8 @@ func (a *App) copyGeo() {
 // ---- Lifecycle ----
 
 func (a *App) start() {
+	a.startWiFi()
+
 	a.loadSkins() // before anything is drawn, or the settings are next checked
 	// Here, not in newApp: SetSource waits for the main thread, which a
 	// test's goroutine has no loop on.

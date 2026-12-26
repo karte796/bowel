@@ -19,6 +19,9 @@ import (
 var platformData = func() {}
 
 func main() {
+	if wifiAvailable {
+		mygo.App.SetName("BowelLocal")
+	}
 	// On Windows a copy of this program, elevated, starts TUN's core and
 	// ends it with the app (tun.Launch): before anything else, so that
 	// nothing of the app runs with those rights.

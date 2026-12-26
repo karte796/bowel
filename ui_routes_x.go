@@ -1502,6 +1502,10 @@ func (u *UI) policyPick(p *pal, rid string) {
 	barred := func(key string) bool { return (key == "direct" || key == "follow") && cur() != key && locked() }
 	lockedSay := i18n.T("已锁定出口，先关掉出口锁定", "The exit is locked; turn the lock off first")
 	name := func() string {
+		if wifiAvailable && u.policy(rid).WiFiSSID != "" {
+			return i18n.T("按 Wi-Fi 选择", "By Wi-Fi")
+		}
+
 		c := cur()
 		for _, t := range types {
 			if t[0] == c {
@@ -1534,6 +1538,10 @@ func (u *UI) policyPick(p *pal, rid string) {
 		b := selectBtn(p, name, ctlM, false).Key("policy-menu").Style(style.NoShrink(true), style.MinWidth(112))
 		b.Menu(func(m *ui.Menu) {
 			now := ui.Untrack(cur)
+			autoWiFi := wifiAvailable && u.policyNow(rid).WiFiSSID != ""
+			if autoWiFi {
+				now = "wifi"
+			}
 			for _, t := range types {
 				key := t[0]
 				if key == "follow" || key == "direct" && !routes.CanFollow(rid) {
@@ -1545,8 +1553,22 @@ func (u *UI) policyPick(p *pal, rid string) {
 				}
 				it.OnClick(func() { u.setPolicyType(rid, key) })
 			}
+			if wifiAvailable && routes.ChoosesExit(rid) {
+				m.Separator()
+				wifiItem := m.Item(i18n.T("按 Wi-Fi 选择…", "Choose by Wi-Fi…")).Radio(autoWiFi)
+				if ui.Untrack(locked) {
+					wifiItem.Disabled(true).Tooltip(lockedSay)
+				}
+				wifiItem.OnClick(func() { u.configureWiFi(rid) })
+			}
+
 		})
-		ui.Text(func() string { return policySay(cur()) }).Style(style.FontSize(textMeta), style.TextColor(p.mute), style.MaxLines(2), style.Ellipsis("…"), style.Grow(1), style.Basis(0), style.MinWidth(0))
+		ui.Text(func() string {
+			if wifiAvailable && u.policy(rid).WiFiSSID != "" {
+				return u.policy(rid).WiFiSSID + "  ·  " + policySay(cur())
+			}
+			return policySay(cur())
+		}).Style(style.FontSize(textMeta), style.TextColor(p.mute), style.MaxLines(2), style.Ellipsis("…"), style.Grow(1), style.Basis(0), style.MinWidth(0))
 	})
 }
 
@@ -1554,6 +1576,25 @@ func (u *UI) policyPick(p *pal, rid string) {
 // brings a group that goes direct or follows back to its own node,
 // "follow" or "direct".
 func (u *UI) setPolicyType(rid, key string) {
+	if wifiAvailable && u.policyNow(rid).WiFiSSID != "" {
+		u.changeRouting(func(s *settings.Settings) {
+			if s.Routing.Locked(rid) {
+				return
+			}
+			var fixed string
+			s.Routing.ChangePolicy(rid, func(p *routes.Policy) {
+				fixed = p.Fixed
+				p.WiFiSSID = ""
+				p.Direct = key == "direct"
+				p.Follow = key == "follow"
+			})
+			if key != "direct" && key != "follow" {
+				s.Routing.SetStrategy(rid, key, fixed)
+			}
+		}, func() { u.app.closeRoute(rid) })
+		return
+	}
+
 	q := u.policyNow(rid)
 	follows := ui.Untrack(func() bool { return u.following(rid) })
 	switch {

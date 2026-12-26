@@ -459,6 +459,7 @@ func Decode(b []byte) (Settings, error) {
 // device's, 轻量模式, and the global shortcut. The rest travels (see the test's
 // list of every key).
 func (s *Settings) takeMachine(from Settings) {
+	s.clearWiFi()
 	from = from.Clone()
 	s.SystemProxy, s.Tun, s.Paused, s.Gateway = from.SystemProxy, from.Tun, from.Paused, from.Gateway
 	s.GatewayAuto, s.GatewayAutoLAN, s.GatewayDevices = from.GatewayAuto, from.GatewayAutoLAN, from.GatewayDevices
@@ -487,7 +488,23 @@ func (s *Settings) takeMachine(from Settings) {
 func Portable(s Settings) Settings {
 	s = s.Clone()
 	s.takeMachine(Defaults)
+
 	return s
+}
+
+func (s *Settings) clearWiFi() {
+	clearWiFi := func(p *routes.Policy) {
+		if p.WiFiSSID != "" {
+			p.WiFiSSID = ""
+			p.Direct = false
+		}
+	}
+	for i := range s.Routing.Groups {
+		clearWiFi(&s.Routing.Groups[i].Policy)
+	}
+	for i := range s.Routing.Removed {
+		clearWiFi(&s.Routing.Removed[i].Group.Policy)
+	}
 }
 
 // KeepMachine is imported as it is used on this machine: local's settings
