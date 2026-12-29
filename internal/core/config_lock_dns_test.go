@@ -203,28 +203,31 @@ func TestPolicyPattern(t *testing.T) {
 }
 
 // TestLockTakesIPv6: under TUN with a group locked, the TUN takes IPv6
-// whatever the setting, and DNS keeps to it.
+// whatever the setting, and DNS keeps to it. Only Auto that has looked and
+// found none gives the TUN no address: nothing can then go around the lock,
+// and apps with addresses of their own would but try them and fail.
 func TestLockTakesIPv6(t *testing.T) {
 	users := []routes.UserRule{{Kind: routes.KindApp, Value: "ChatGPT.exe", Route: "ai"}}
 	for _, c := range []struct {
 		name          string
 		tun, lock     bool
 		mode          IPv6Mode
-		usable        bool
+		usable, known bool
 		ipv6, dnsIPv6 bool
 	}{
-		{"locked, off", true, true, IPv6Off, false, true, false},
-		{"locked, auto without", true, true, IPv6Auto, false, true, false},
-		{"locked, auto with", true, true, IPv6Auto, true, true, true},
-		{"unlocked, off", true, false, IPv6Off, false, false, false},
-		{"locked, no TUN", false, true, IPv6Off, false, false, false},
-		{"unlocked, on", true, false, IPv6On, false, true, true},
+		{"locked, off", true, true, IPv6Off, false, false, true, false},
+		{"locked, auto without", true, true, IPv6Auto, false, true, false, false},
+		{"locked, auto with", true, true, IPv6Auto, true, true, true, true},
+		{"locked, auto not yet looked", true, true, IPv6Auto, false, false, true, false},
+		{"unlocked, off", true, false, IPv6Off, false, false, false, false},
+		{"locked, no TUN", false, true, IPv6Off, false, false, false, false},
+		{"unlocked, on", true, false, IPv6On, false, false, true, true},
 	} {
 		all := routes.Build(routes.Plan{}, users)
 		if c.lock {
 			all = lockedWith(users)
 		}
-		in := Input{Routes: all, UserRules: users, Mode: "rule", Tun: c.tun, IPv6Usable: c.usable}
+		in := Input{Routes: all, UserRules: users, Mode: "rule", Tun: c.tun, IPv6Usable: c.usable, IPv6Known: c.known}
 		in.Options.IPv6 = c.mode
 		ipv6, dnsIPv6, _ := lockDNSConfig(t, in)
 		if ipv6 != c.ipv6 || dnsIPv6 != c.dnsIPv6 {
@@ -245,7 +248,8 @@ func TestLockTakesIPv6(t *testing.T) {
 // too, while the TUN has no IPv6 address, so with Auto the core has IPv6
 // (#622) and DNS keeps to what Auto found; Off stays IPv4 alone. Where Auto
 // found none, the internet's IPv6 stays out of the TUN (#484), but not
-// under a lock.
+// under a lock until Auto has looked: then nothing goes around it, and on
+// another system the TUN has no address at all (TestLockTakesIPv6).
 func TestStrictRouteTakesIPv6(t *testing.T) {
 	defer func(was bool) { strictBlocksIPv6 = was }(strictBlocksIPv6)
 	users := []routes.UserRule{{Kind: routes.KindApp, Value: "ChatGPT.exe", Route: "ai"}}
@@ -254,7 +258,7 @@ func TestStrictRouteTakesIPv6(t *testing.T) {
 		other, loose, off      bool // another system, strict-route off, TUN off
 		lock                   bool
 		mode                   IPv6Mode
-		usable                 bool
+		usable, known          bool
 		ipv6, dnsIPv6, exclude bool
 	}{
 		{name: "auto without", mode: IPv6Auto, ipv6: true, exclude: true},
@@ -262,15 +266,18 @@ func TestStrictRouteTakesIPv6(t *testing.T) {
 		{name: "off", mode: IPv6Off},
 		{name: "on", mode: IPv6On, ipv6: true, dnsIPv6: true},
 		{name: "locked, auto without", lock: true, mode: IPv6Auto, ipv6: true},
+		{name: "locked, auto looked, without", lock: true, mode: IPv6Auto, known: true, ipv6: true, exclude: true},
 		{name: "locked, off", lock: true, mode: IPv6Off, ipv6: true},
 		{name: "strict-route off, auto without", loose: true, mode: IPv6Auto},
 		{name: "strict-route off, off", loose: true, mode: IPv6Off},
 		{name: "strict-route off, locked", loose: true, lock: true, mode: IPv6Auto, ipv6: true},
+		{name: "strict-route off, locked, looked", loose: true, lock: true, mode: IPv6Auto, known: true},
 		{name: "TUN off, auto without", off: true, mode: IPv6Auto},
 		{name: "TUN off, off", off: true, mode: IPv6Off},
 		{name: "another system, auto without", other: true, mode: IPv6Auto},
 		{name: "another system, off", other: true, mode: IPv6Off},
 		{name: "another system, locked", other: true, lock: true, mode: IPv6Auto, ipv6: true},
+		{name: "another system, locked, looked", other: true, lock: true, mode: IPv6Auto, known: true},
 	} {
 		strictBlocksIPv6 = !c.other
 		all := routes.Build(routes.Plan{}, users)
@@ -280,7 +287,7 @@ func TestStrictRouteTakesIPv6(t *testing.T) {
 		// Room to spare, which an append in place would write to.
 		own := append(make([]string, 0, 4), "10.0.0.0/8", "fc00::/7")
 		in := Input{
-			Routes: all, UserRules: users, Mode: "rule", Tun: !c.off, IPv6Usable: c.usable, MixedPort: 7899, ProbePort: 7900,
+			Routes: all, UserRules: users, Mode: "rule", Tun: !c.off, IPv6Usable: c.usable, IPv6Known: c.known, MixedPort: 7899, ProbePort: 7900,
 			TestURL: "x", Providers: []ProviderRef{{ID: "a", Path: "a.yaml"}}, Dev: devnet.Overlay{TunExclude: own},
 		}
 		in.Options.IPv6, in.Options.StrictRoute = c.mode, !c.loose

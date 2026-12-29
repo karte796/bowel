@@ -125,8 +125,10 @@ type Input struct {
 	// (devices.go): the app gives them only while the gateway is in effect.
 	Devices []DeviceRoute
 
-	// IPv6Usable is what Options.IPv6 Auto found of the current network.
+	// IPv6Usable is what Options.IPv6 Auto found of the current network, and
+	// IPv6Known whether it has looked: until it has, the network may have it.
 	IPv6Usable bool
+	IPv6Known  bool
 
 	// Imported, when set, is the routing to use instead of Routes: a
 	// provider's own nodes, groups and rules. UserRules and RuleSets, which
@@ -250,6 +252,12 @@ func BuildConfig(in Input) ([]byte, error) {
 	// addresses while IPv6 is off (the dns section's ipv6), so that apps
 	// keep to IPv4 as they did. Off, IPv6 isn't probed, so whether this
 	// network has it is unknown here; without it nothing more gets out.
+	// Auto that found none knows the lock needs no address: no IPv6 leaves
+	// this machine to go around it. The address would only make the machine
+	// look as if it had IPv6, and an app that finds addresses of its own
+	// then tries them, for the TUN to fail each with no route to host, as
+	// WeChat does by its own DoH on a network without IPv6.
+	lockIPv6 := in.locks() && !(o.IPv6 == IPv6Auto && in.IPv6Known && !in.IPv6Usable)
 	// The iOS tunnel takes IPv6 whatever the network has (TunFD, where
 	// IPv6 leaks): it is set up once, before the app knows of a network
 	// changed while it sleeps, and the core reads what it is handed.
@@ -261,7 +269,7 @@ func BuildConfig(in Input) ([]byte, error) {
 	// don't keep to the dns section's ipv6: under strict-route that costs
 	// ::1, until sing-tun lets loopback through itself.
 	strictIPv6 := strictBlocksIPv6 && in.Tun && o.StrictRoute && o.IPv6 != IPv6Off
-	coreIPv6 := ipv6 || ipv6Leaks && in.Tun && (systemTunIPv6 || in.locks()) || strictIPv6
+	coreIPv6 := ipv6 || ipv6Leaks && in.Tun && (systemTunIPv6 || lockIPv6) || strictIPv6
 	dev := in.Dev
 	// The core ignores rules outside rule mode, and with them the way to
 	// this machine's own networks; see rulesFor.
@@ -591,12 +599,13 @@ func BuildConfig(in Input) ([]byte, error) {
 			tun["dns-hijack"] = []string{"any:53"}
 		}
 		exclude := dev.TunExclude
-		if strictIPv6 && !ipv6 && !in.locks() {
+		if strictIPv6 && !ipv6 && !lockIPv6 {
 			// The network has no IPv6, and the TUN has its address for
 			// strict-route alone: were it to take the internet's IPv6 too,
 			// an app that holds such an address would wait for a timeout
 			// where it now has no route and goes on to IPv4 (#484). Under a
-			// lock the TUN keeps it, or it would go around the lock.
+			// lock the TUN keeps it, or it would go around the lock, unless
+			// Auto found none here too (lockIPv6).
 			exclude = append(slices.Clone(exclude), "2000::/3")
 		}
 		if len(exclude) > 0 {

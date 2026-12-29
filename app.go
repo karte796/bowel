@@ -1363,7 +1363,7 @@ func (a *App) buildConfig(s settings.Settings, dev devnet.Overlay, im *core.Impo
 		Guard:   a.guarding(s),
 		Gateway: a.gatewayOn(s), GatewayLAN: a.stunLAN(s), GatewayAddr: a.gatewayAddr(s),
 		LogLevel: s.LogLevel, TestURL: s.TestURL, MainURLs: mainURLs(s), GroupURLs: s.ImportedTestURLs[routingSource(s)], ProbePort: a.probePort, Controller: a.core.ControllerFields(), Finish: coreFinish,
-		Options: tunOptions(s, tun), Dev: dev, IPv6Usable: a.devEnv().IPv6.Usable, Imported: im, Below: below, Devices: a.deviceRoutes(s),
+		Options: tunOptions(s, tun), Dev: dev, IPv6Usable: a.devEnv().IPv6.Usable, IPv6Known: a.devEnv().IPv6.Known(), Imported: im, Below: below, Devices: a.deviceRoutes(s),
 	})
 	switch {
 	case err != nil: // the core keeps the one it has
