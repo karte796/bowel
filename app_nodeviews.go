@@ -2,6 +2,7 @@ package main
 
 import (
 	"maps"
+	"net/url"
 	"reflect"
 	"slices"
 	"sync"
@@ -155,8 +156,18 @@ func (a *App) nodeView(in *nodeInputs, name, provider string, composite bool) No
 		}
 		v.Routes[id] = t
 	}
-	t := v.Routes[routes.Default]
+	// The delay is the default route's, as it always was, unless one route
+	// alone uses the node: then it is that route's, measured by the site
+	// that route is tested on, as a home network's node by its own router.
+	rid := routes.Default
+	if used := a.usedBy(in.px, name); len(used) == 1 {
+		rid = used[0]
+	}
+	t := v.Routes[rid]
 	v.Delay, v.Tested, v.Refused, v.Error = t.Delay, t.Tested, t.Refused, t.Error
+	if u, err := url.Parse(in.mains[rid]); err == nil {
+		v.DelaySite = u.Host
+	}
 	if t.History != nil {
 		v.History = t.History
 	}
@@ -179,6 +190,21 @@ func (a *App) nodeView(in *nodeInputs, name, provider string, composite bool) No
 	}
 	v.Where = a.whereIs(in, name)
 	return v
+}
+
+// usedBy are the routes whose exit is node now, in the order of the route
+// list; the direct and rejecting ones have no node.
+func (a *App) usedBy(px map[string]mihomo.Proxy, node string) []string {
+	var out []string
+	for _, r := range a.routes() {
+		if r.Direct {
+			continue
+		}
+		if currentNode(px, r) == node {
+			out = append(out, r.ID)
+		}
+	}
+	return out
 }
 
 // whereIs is where a node exits, as far as is known.

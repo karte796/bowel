@@ -1,6 +1,6 @@
 // Package locate finds where a node really exits: from a probe through the
-// node (Cloudflare's /cdn-cgi/trace) when there is one, else from the node's
-// name.
+// node (by default Cloudflare's /cdn-cgi/trace, or a target of the node's
+// own, see target.go) when there is one, else from the node's name.
 package locate
 
 import (
@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -37,7 +38,6 @@ const (
 )
 
 const (
-	traceURL     = "https://www.cloudflare.com/cdn-cgi/trace"
 	probeTimeout = 8 * time.Second
 	// maxAge is how long a probe is trusted by Guess.
 	maxAge = 24 * time.Hour
@@ -48,6 +48,12 @@ type Result struct {
 	Place  *geo.Place `json:"place,omitempty"`
 	Source string     `json:"source"` // "probe", "name", "unknown"
 	IP     string     `json:"ip,omitempty"`
+	// Probe is the target the exit was measured through, "" being
+	// DefaultTarget as every probe was before targets could be chosen.
+	Probe string `json:"probe,omitempty"`
+	// LAN says the exit is an address of a private network: the node leads
+	// into one, and where that is isn't a place on the map.
+	LAN bool `json:"lan,omitempty"`
 	// ASN and Org are the network IP belongs to (13335, "Cloudflare, Inc."),
 	// when Network knows it. They are looked up as a result is read, not
 	// kept in the cache file.
@@ -95,14 +101,15 @@ func New(cachePath string) *Locator {
 	return l
 }
 
-// Guess answers without the network: a cached probe (at most 24 h old), else
-// geo.FromName(display), else unknown.
+// Guess answers without the network: a cached probe (at most 24 h old; one
+// of a LAN exit has no place to show), else geo.FromName(display), else
+// unknown.
 func (l *Locator) Guess(node, display string) Result {
 	now := l.now()
 	l.mu.Lock()
 	r, ok := l.cache[node]
 	l.mu.Unlock()
-	if ok && r.Place != nil && now.Sub(r.At) <= maxAge {
+	if ok && (r.Place != nil || r.LAN) && now.Sub(r.At) <= maxAge {
 		return l.network(r)
 	}
 	l.mu.Lock()
@@ -124,22 +131,22 @@ func (l *Locator) Guess(node, display string) Result {
 	return Result{Source: SourceUnknown, At: now}
 }
 
-// Probe measures where node exits; node "DIRECT" measures the user's own
-// location. It points the selector group MOHO-PROBE at node, then requests
-// Cloudflare's trace through the probe listener 127.0.0.1:probePort and maps
-// its loc and colo with geo.FromTrace. Probes run one at a time; results are
-// cached by node and written to the cache file.
-func (l *Locator) Probe(ctx context.Context, c *mihomo.Client, probePort int, node string) (Result, error) {
+// Probe measures where node exits by target; node "DIRECT" measures the
+// user's own location. It points the selector group MOHO-PROBE at node, then
+// requests target through the probe listener 127.0.0.1:probePort and reads
+// what it answered (ParseExit). Probes run one at a time; results are cached
+// by node and written to the cache file.
+func (l *Locator) Probe(ctx context.Context, c *mihomo.Client, probePort int, node string, target Target) (Result, error) {
 	var body string
 	err := l.Through(ctx, c, probePort, node, func(proxy *url.URL) error {
 		var err error
-		body, err = fetchTrace(ctx, probePort, proxy.User)
+		body, err = fetchTrace(ctx, probePort, proxy.User, target)
 		return err
 	})
 	if err != nil {
 		return Result{Source: SourceUnknown, At: l.now()}, err
 	}
-	return l.record(node, body)
+	return l.record(node, body, target)
 }
 
 // Through points the selector group MOHO-PROBE at node and runs fn, which
@@ -186,22 +193,32 @@ func (l *Locator) Direct(ctx context.Context) (Result, error) {
 		return Result{Source: SourceUnknown, At: l.now()}, ctx.Err()
 	}
 	defer func() { <-l.slot }()
-	body, err := fetchTrace(ctx, 0, nil)
+	body, err := fetchTrace(ctx, 0, nil, DefaultTarget)
 	if err != nil {
 		return Result{Source: SourceUnknown, At: l.now()}, err
 	}
-	return l.record("DIRECT", body)
+	return l.record("DIRECT", body, DefaultTarget)
 }
 
 // record reads a trace answer and caches what it says about node.
-func (l *Locator) record(node, body string) (Result, error) {
-	ip, loc, colo := parseTrace(body)
-	if ip == "" && loc == "" {
-		return Result{Source: SourceUnknown, At: l.now()}, errors.New("trace: no ip or loc in the answer")
+func (l *Locator) record(node, body string, target Target) (Result, error) {
+	ex, ok := ParseExit(body)
+	if !ok {
+		if !target.LAN() {
+			return Result{Source: SourceUnknown, At: l.now()}, errors.New("trace: no ip or loc in the answer")
+		}
+		// A page of the network's own, which says nothing of addresses: that
+		// it answered says the node reaches the target's.
+		ex.IP = target.Host()
 	}
-	r := Result{Source: SourceProbe, IP: ip, At: l.now()}
-	if p, ok := geo.FromTrace(loc, colo); ok {
-		r.Place = &p
+	r := Result{Source: SourceProbe, IP: ex.IP, At: l.now(), Probe: target.URL}
+	if addr, err := netip.ParseAddr(ex.IP); err == nil && privateAddr(addr) {
+		r.LAN = true
+	}
+	if !r.LAN {
+		if p, ok := placeOf(ex, body); ok {
+			r.Place = &p
+		}
 	}
 	l.mu.Lock()
 	l.cache[node] = r
@@ -209,6 +226,23 @@ func (l *Locator) record(node, body string) (Result, error) {
 	err := l.saveLocked()
 	l.mu.Unlock()
 	return l.network(r), err
+}
+
+// Stale says node has no probe by target yet, or its last one was by
+// another: a target chosen since makes the cached place one of another
+// question, however fresh.
+func (l *Locator) Stale(node string, target Target) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r, ok := l.cache[node]
+	if !ok || r.Source != SourceProbe {
+		return true
+	}
+	probed := r.Probe
+	if probed == "" {
+		probed = DefaultTarget.URL
+	}
+	return probed != target.URL
 }
 
 // Gen counts the changes of what Guess says, but for a probe's growing too
@@ -237,16 +271,17 @@ func (l *Locator) network(r Result) Result {
 	return r
 }
 
-// fetchTrace requests the trace through the probe listener, on a connection
+// fetchTrace requests target through the probe listener, on a connection
 // of its own: a kept-alive one would still go through the previous node.
-// A probePort of 0 requests it directly.
-func fetchTrace(ctx context.Context, probePort int, login *url.Userinfo) (string, error) {
+// A probePort of 0 requests it directly. Any answer the site calls success
+// will do: a page of a network's own has no status but 200 to say it.
+func fetchTrace(ctx context.Context, probePort int, login *url.Userinfo, target Target) (string, error) {
 	tr := &http.Transport{DisableKeepAlives: true}
 	if probePort != 0 {
 		tr.Proxy = http.ProxyURL(&url.URL{Scheme: "http", User: login, Host: "127.0.0.1:" + strconv.Itoa(probePort)})
 	}
 	client := &http.Client{Timeout: probeTimeout, Transport: tr}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, traceURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.URL, nil)
 	if err != nil {
 		return "", err
 	}
@@ -259,7 +294,7 @@ func fetchTrace(ctx context.Context, probePort int, login *url.Userinfo) (string
 	if err != nil {
 		return "", fmt.Errorf("trace: %w", err)
 	}
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
 		return "", fmt.Errorf("trace: %s", resp.Status)
 	}
 	return string(b), nil

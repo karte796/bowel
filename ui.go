@@ -26,6 +26,7 @@ import (
 
 	"github.com/oboo/moho/internal/geo"
 	"github.com/oboo/moho/internal/i18n"
+	"github.com/oboo/moho/internal/locate"
 	"github.com/oboo/moho/internal/provider"
 	"github.com/oboo/moho/internal/routes"
 	"github.com/oboo/moho/internal/settings"
@@ -1675,6 +1676,9 @@ func (u *UI) inMode(id string) bool {
 
 // nodeFlag is the flag emoji of where n is, "" while that is not known.
 func nodeFlag(n NodeView) string {
+	if n.Where.LAN {
+		return "🏠"
+	}
 	if n.Where.Place != nil {
 		return n.Where.Place.Flag
 	}
@@ -1752,6 +1756,9 @@ func countryCode(flag string) string {
 func round(v float32) float32 { return float32(math.Round(float64(v))) }
 
 func placeName(n NodeView) string {
+	if n.Where.LAN {
+		return i18n.T("内网", "LAN")
+	}
 	if n.Where.Place != nil {
 		return geo.Display(n.Where.Place.City)
 	}
@@ -1762,17 +1769,24 @@ func placeName(n NodeView) string {
 }
 
 // exitNet is a measured exit's IP and the network it belongs to, e.g.
-// "203.0.113.7 · AS13335 Cloudflare, Inc."; "" until there is an IP.
+// "203.0.113.7 · AS13335 Cloudflare, Inc."; "" until there is an IP. A
+// LAN exit says so, and the site the exit was measured through is named
+// when it isn't the default.
 func exitNet(l Located) string {
 	if l.IP == "" {
 		return ""
 	}
 	s := l.IP
-	if l.ASN != 0 {
+	if l.LAN {
+		s += i18n.T(" · 内网", " · LAN")
+	} else if l.ASN != 0 {
 		s += fmt.Sprintf(" · AS%d", l.ASN)
 		if l.Org != "" {
 			s += " " + l.Org
 		}
+	}
+	if t, ok := locate.NewTarget(l.Probe); ok && t.URL != locate.DefaultTarget.URL {
+		s += fmt.Sprintf(i18n.T(" · 测自 %s", " · measured via %s"), t.Host())
 	}
 	return s
 }

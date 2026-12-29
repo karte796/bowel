@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -648,6 +649,13 @@ type mcpNode struct {
 	// the settings give the nodes' names DNS servers of their own.
 	Error string `json:"error,omitempty"`
 	Where string `json:"where,omitempty"`
+	// LocateTarget is the site the exit was measured through, absent being
+	// Cloudflare's trace; LAN says the exit is an address of a private
+	// network, which has no place.
+	LocateTarget string `json:"locateTarget,omitempty"`
+	LAN          bool   `json:"lan,omitempty"`
+	// DelaySite is the host of the site DelayMs was measured on.
+	DelaySite string `json:"delaySite,omitempty"`
 }
 
 // mcpSite is one of a route's test sites, as the node the route uses did
@@ -710,8 +718,18 @@ func mcpNodes(snap Snapshot, route string) []mcpNode {
 			d := n.Delay
 			v.DelayMs, v.RefusedBySite, v.Error = &d, n.Refused, n.Error
 		}
+		v.DelaySite = n.DelaySite
+		if route != "" {
+			if u, err := url.Parse(snap.route(route).Main.URL); err == nil {
+				v.DelaySite = u.Host
+			}
+		}
 		if p := n.Where.Place; p != nil {
 			v.Where = strings.TrimSpace(p.Country + " " + p.City + " (" + n.Where.Source + ")")
+		}
+		v.LocateTarget, v.LAN = n.Where.Probe, n.Where.LAN
+		if v.LAN && v.Where == "" {
+			v.Where = "LAN (" + n.Where.Source + ")"
 		}
 		out = append(out, v)
 	}
@@ -1363,7 +1381,7 @@ func (a *App) mcpServer() *mcp.Server {
 			},
 			{
 				Name: "update_settings", Title: "Change settings", Destructive: true,
-				Description: "Changes saved settings, by their keys as get_settings gives them (as {\"logLevel\": \"debug\", \"ipv6\": false}). A list replaces the whole list. The change is checked, then the core reloads; when the core refuses it, nothing is kept. Not here: mode (set_mode), takeover (set_takeover), rules (add_rule, remove_rule) and the agent policy (only the user sets it).",
+				Description: "Changes saved settings, by their keys as get_settings gives them (as {\"logLevel\": \"debug\", \"ipv6\": false}). A list or a map replaces the whole list or map, so an entry is dropped by being left out. The change is checked, then the core reloads; when the core refuses it, nothing is kept. Not here: mode (set_mode), takeover (set_takeover), rules (add_rule, remove_rule) and the agent policy (only the user sets it).",
 				Input: obj(map[string]any{
 					"changes": map[string]any{"type": "object", "description": "Keys and their new values."},
 				}, "changes"),
@@ -1386,6 +1404,7 @@ func (a *App) mcpServer() *mcp.Server {
 						return nil, err
 					}
 					diff, err := a.changeSettings(ctx, s, words{"修改设置", "Change settings"}, func(st *settings.Settings) error {
+						clearMaps(reflect.ValueOf(st).Elem(), p.Changes) // a map replaces the whole map, as a list does
 						return json.Unmarshal(patch, st)
 					})
 					if err != nil {
@@ -1498,6 +1517,7 @@ func (a *App) settingsPatch(changes map[string]json.RawMessage, local, confirmed
 	}
 	// The types must fit before anything is shown to the user.
 	old := st.Clone()
+	clearMaps(reflect.ValueOf(&st).Elem(), changes)
 	if err := json.Unmarshal(b, &st); err != nil {
 		return nil, fmt.Errorf("bad value: %w", err)
 	}
@@ -1508,6 +1528,25 @@ func (a *App) settingsPatch(changes map[string]json.RawMessage, local, confirmed
 		}
 	}
 	return b, nil
+}
+
+// clearMaps empties the map settings that changes names, so that what is
+// given replaces a map as it does a list: json.Unmarshal would keep the
+// keys the change leaves out, and a map read by get_settings then trimmed
+// could never drop an entry.
+func clearMaps(v reflect.Value, changes map[string]json.RawMessage) {
+	t := v.Type()
+	for i := range v.NumField() {
+		f := t.Field(i)
+		if f.Anonymous {
+			clearMaps(v.Field(i), changes)
+			continue
+		}
+		key, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if _, changed := changes[key]; changed && v.Field(i).Kind() == reflect.Map {
+			v.Field(i).Set(reflect.Zero(v.Field(i).Type()))
+		}
+	}
 }
 
 // policyChange lets the user's own command change the policy from from to

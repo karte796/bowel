@@ -71,7 +71,7 @@ func TestProbeDirect(t *testing.T) {
 	l := locate.New(cache)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	r, err := l.Probe(ctx, c, probe, locate.Direct)
+	r, err := l.Probe(ctx, c, probe, locate.Direct, locate.DefaultTarget)
 	if err != nil {
 		t.Fatalf("probe: %v", err)
 	}

@@ -2024,9 +2024,10 @@ func appOnly(old, next settings.Settings) bool {
 	next.TraySpeed, next.TraySpeedTwoLines, next.NoNotifySpeed = old.TraySpeed, old.TraySpeedTwoLines, old.NoNotifySpeed
 	next.ToggleShortcut = old.ToggleShortcut
 	next.SubscriptionViaProxy = old.SubscriptionViaProxy
-	next.MCPPolicy = old.MCPPolicy                  // the MCP server's, not the core's
-	next.WebDAVKeepBackups = old.WebDAVKeepBackups  // the WebDAV backup's
-	if routingCoreSame(old.Routing, next.Routing) { // a strategy is a selector's position
+	next.MCPPolicy = old.MCPPolicy                                                      // the MCP server's, not the core's
+	next.WebDAVKeepBackups = old.WebDAVKeepBackups                                      // the WebDAV backup's
+	next.LocateTarget, next.NodeLocateTargets = old.LocateTarget, old.NodeLocateTargets // the exit probes', not the core's
+	if routingCoreSame(old.Routing, next.Routing) {                                     // a strategy is a selector's position
 		next.Routing = old.Routing
 	}
 	if maps.Equal(mainURLs(old), mainURLs(next)) { // only the main targets are in the config
@@ -2122,6 +2123,9 @@ func (a *App) updateSettingsAnd(fn func(*settings.Settings), reapply bool) error
 	}
 	if next.SubscriptionUserAgent != old.SubscriptionUserAgent {
 		a.providers.SetUserAgent(next.SubscriptionUserAgent)
+	}
+	if next.LocateTarget != old.LocateTarget || !maps.Equal(next.NodeLocateTargets, old.NodeLocateTargets) {
+		a.relocate(old, next)
 	}
 	i18n.Set(next.Language)
 	if appearanceOf(next) != appearanceOf(old) && !a.headless {
@@ -2408,16 +2412,84 @@ func (a *App) locate(ctx context.Context, node string) error {
 
 // probe measures a node's exit in the background, showing "locating".
 func (a *App) probe(node string) {
-	if r := a.loc.Guess(node, display(node)); r.Source == "probe" {
+	if r := a.loc.Guess(node, display(node)); r.Source == "probe" && !a.loc.Stale(node, a.locateTarget(node)) {
 		return
 	}
 	_, _ = a.probeErr(context.Background(), node)
 }
 
+// locateTarget is the site node's exit is measured through: the node's own
+// (NodeLocateTargets), else the default's (LocateTarget), else Cloudflare's
+// trace. An address that isn't an http(s) one reads as not given; Validate
+// keeps them out of the settings, so this is a file changed by hand.
+func (a *App) locateTarget(node string) locate.Target {
+	s := a.settings.Get()
+	for _, address := range []string{s.NodeLocateTargets[node], s.LocateTarget} {
+		if t, ok := locate.NewTarget(address); ok {
+			return t
+		}
+	}
+	return locate.DefaultTarget
+}
+
+// setNodeLocateTarget is the site node's exit is measured through from now
+// on; "" is the default's again. The node is measured again by it at once
+// (relocate).
+func (a *App) setNodeLocateTarget(node, address string) error {
+	if address != "" {
+		if _, ok := locate.NewTarget(address); !ok {
+			return errors.New(i18n.T("出口位置的测试站要是 http 或 https 链接", "The exit location's site must be an http or https link"))
+		}
+	}
+	return a.updateSettings(func(s *settings.Settings) {
+		if address == "" {
+			delete(s.NodeLocateTargets, node)
+			if len(s.NodeLocateTargets) == 0 {
+				s.NodeLocateTargets = nil
+			}
+			return
+		}
+		if s.NodeLocateTargets == nil {
+			s.NodeLocateTargets = map[string]string{}
+		}
+		s.NodeLocateTargets[node] = address
+	})
+}
+
+// relocate measures again the nodes whose exit is asked of another site
+// since the settings changed: those of an entry that changed, or every node
+// when the default did.
+func (a *App) relocate(old, next settings.Settings) {
+	site := func(s settings.Settings, node string) string {
+		if address := s.NodeLocateTargets[node]; address != "" {
+			return address
+		}
+		if s.LocateTarget != "" {
+			return s.LocateTarget
+		}
+		return locate.DefaultTarget.URL
+	}
+	var nodes []string
+	for _, n := range a.snapshot().Nodes {
+		if site(old, n.Name) != site(next, n.Name) {
+			nodes = append(nodes, n.Name)
+		}
+	}
+	if len(nodes) == 0 {
+		return
+	}
+	go func() {
+		for _, node := range nodes {
+			_, _ = a.probeErr(context.Background(), node)
+		}
+	}()
+}
+
 func (a *App) probeErr(ctx context.Context, node string) (locate.Result, error) {
-	if a.staysPrivate(node) {
+	if _, own := a.settings.Get().NodeLocateTargets[node]; !own && a.staysPrivate(node) {
 		return locate.Result{Source: locate.SourceUnknown}, nil
 	}
+	target := a.locateTarget(node)
 	c, err := a.core.Client()
 	if err != nil {
 		return locate.Result{}, err
@@ -2426,7 +2498,7 @@ func (a *App) probeErr(ctx context.Context, node string) (locate.Result, error) 
 	a.locating[node] = true
 	a.mu.Unlock()
 	a.emit()
-	r, err := a.loc.Probe(ctx, c, a.probePort, node)
+	r, err := a.loc.Probe(ctx, c, a.probePort, node, target)
 	a.mu.Lock()
 	delete(a.locating, node)
 	if node == "DIRECT" && err == nil {
@@ -4035,7 +4107,7 @@ func maskSource(p provider.Provider) string {
 }
 
 func located(r locate.Result) Located {
-	l := Located{Source: r.Source, IP: r.IP, ASN: r.ASN, Org: r.Org}
+	l := Located{Source: r.Source, IP: r.IP, Probe: r.Probe, LAN: r.LAN, ASN: r.ASN, Org: r.Org}
 	if r.Place != nil {
 		l.Place = &Place{Country: r.Place.Country, City: geo.Display(r.Place.City), Flag: r.Place.Flag, Lat: r.Place.Lat, Lon: r.Place.Lon}
 	}

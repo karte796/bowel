@@ -32,6 +32,7 @@ var portableKeys = []string{
 	"language", "accent", "appearance", "borders", "skin", "heroRoute",
 	"mode", "bypass", "logLevel", "testUrl", "downloadUrl", "subscriptionUserAgent", "subscriptionViaProxy",
 	"routeTargets", "rules", "routing", "importedRouting", "importedTestUrls", "commonRegions",
+	"locateTarget", "nodeLocateTargets",
 	"startHidden", "traySpeed", "traySpeedTwoLines",
 	"ipv6", "unifiedDelay", "tcpConcurrent", "findProcess",
 	"keepAliveInterval", "disableKeepAlive", "fingerprint",

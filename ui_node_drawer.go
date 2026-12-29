@@ -920,6 +920,7 @@ func (u *UI) drawerNode(p *pal, rid string, r drawRow) {
 	b := ui.ButtonBase().Key(n.Name).Label(n.Display).Style(s.Direction(s.Horizontal), s.Gap(nodeGap), s.Padding(8, paneX), s.Align(s.Center), s.BorderColor(p.hair2), ruleB(p))
 	tableRowFill(b, p, r.on)
 	b.Style(s.When(hi, s.Background(p.hover))).Tooltip(fmt.Sprintf(i18n.T("订阅里的名称：%s", "Named in the subscription: %s"), display(n.Name))).OnClick(func() { u.pickDrawn(rid, n.Name) })
+	b.ContextMenu(u.locateMenu(n.Name)) // the site the exit is measured through
 	num := func(text string, col s.Color) {
 		ui.Text(text).Style(s.FontSize(textMeta), s.FontFeatures("tnum"), s.Width(drawColW()), s.NoShrink(true), s.NoWrap(true), s.TextAlign(s.End), s.TextColor(col))
 	}

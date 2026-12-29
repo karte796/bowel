@@ -963,6 +963,7 @@ func (u *UI) provNodeRow(p *pal, r provNode, group string) {
 						return ""
 					})
 				}
+				place.ContextMenu(u.locateMenu(n.Name)) // the site the exit is measured through
 				locTag(p, n.Where.Source)
 			},
 			func() {
@@ -996,7 +997,10 @@ func (u *UI) provNodeRow(p *pal, r provNode, group string) {
 				case p.timedOut(n.Delay, n.Tested):
 					failTag(p, fmtDelay(n), 11)
 				default:
-					cellNum(fmtDelay(n), 12, delayColor(p, n.Delay, n.Tested)).Style(s.FontWeight(600))
+					delay := cellNum(fmtDelay(n), 12, delayColor(p, n.Delay, n.Tested)).Style(s.FontWeight(600))
+					if n.DelaySite != "" {
+						delay.Tooltip(fmt.Sprintf(i18n.T("经 %s 测", "Measured via %s"), n.DelaySite))
+					}
 				}
 			},
 			func() {

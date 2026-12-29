@@ -349,6 +349,11 @@ type Located struct {
 	Place  *Place `json:"place,omitempty"`
 	Source string `json:"source"`
 	IP     string `json:"ip,omitempty"`
+	// Probe is the site the exit was measured through, "" being Cloudflare's
+	// trace; LAN says the exit is an address of a private network, which has
+	// no place on the map.
+	Probe string `json:"probe,omitempty"`
+	LAN   bool   `json:"lan,omitempty"`
 	// ASN and Org are the network the measured IP belongs to, e.g. 13335
 	// and "Cloudflare, Inc."; 0 and "" while that isn't known.
 	ASN uint32 `json:"asn,omitempty"`
@@ -363,13 +368,18 @@ type NodeView struct {
 	Type     string `json:"type"`
 	UDP      bool   `json:"udp"`
 	// Delay of the last test of the default route's main target, in ms; 0
-	// failed or untested (see Tested). On has them for another route.
-	Delay   int     `json:"delay"`
-	Tested  bool    `json:"tested"`
-	Refused bool    `json:"refused,omitempty"` // the test failed by the site's refusal (NodeTest)
-	Error   string  `json:"error,omitempty"`   // why the test failed, when known (NodeTest)
-	History []int   `json:"history"`
-	Where   Located `json:"where"`
+	// failed or untested (see Tested); of the main target of the one route
+	// that uses the node when there is exactly one, as a home network's node
+	// is measured by its own router then. On has them for another route.
+	Delay   int    `json:"delay"`
+	Tested  bool   `json:"tested"`
+	Refused bool   `json:"refused,omitempty"` // the test failed by the site's refusal (NodeTest)
+	Error   string `json:"error,omitempty"`   // why the test failed, when known (NodeTest)
+	History []int  `json:"history"`
+	// DelaySite is the host of the target Delay was measured on, "" when
+	// none.
+	DelaySite string  `json:"delaySite,omitempty"`
+	Where     Located `json:"where"`
 	// Ping is how long the node's server takes to answer this computer, in
 	// ms; 0 no answer so far.
 	Ping int `json:"ping"`

@@ -108,6 +108,17 @@ type Settings struct {
 	// an update renames or drops leaves its entry here unused, and has it
 	// again if the name comes back; deleting the provider deletes them.
 	ImportedTestURLs map[string]map[string]string `json:"importedTestUrls,omitempty"`
+	// LocateTarget is the site a node's exit is measured through when the
+	// node has none of its own (NodeLocateTargets): "" is Cloudflare's trace,
+	// as every probe was before targets could be chosen.
+	LocateTarget string `json:"locateTarget,omitempty"`
+	// NodeLocateTargets are the sites particular nodes' exits are measured
+	// through, by node name: a node that leads into a home network is asked
+	// a site of that network's, or one that names the place in words where
+	// the default would be reached by another way. A node a provider renames
+	// or drops leaves its entry unused, and has it again if the name comes
+	// back; "" in a node's place is the default's.
+	NodeLocateTargets map[string]string `json:"nodeLocateTargets,omitempty"`
 	// CommonRegions are the country codes the 地区 row of every route group
 	// leads with, in this order; none means the regions with the most nodes.
 	// It only says what is shown: no group's range depends on it.
@@ -573,6 +584,7 @@ func (s Settings) Clone() Settings {
 		}
 		s.ImportedTestURLs = m
 	}
+	s.NodeLocateTargets = maps.Clone(s.NodeLocateTargets)
 	return s
 }
 
@@ -680,6 +692,14 @@ func (s Settings) Validate() error {
 	}
 	if u, err := url.Parse(s.DownloadURL); s.DownloadURL != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
 		return errors.New(i18n.T("下载测速文件要是 http 或 https 链接", "The download test file must be an http or https link"))
+	}
+	if u, err := url.Parse(s.LocateTarget); s.LocateTarget != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
+		return errors.New(i18n.T("出口位置的测试站要是 http 或 https 链接", "The exit location's site must be an http or https link"))
+	}
+	for node, address := range s.NodeLocateTargets {
+		if u, err := url.Parse(address); address != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
+			return fmt.Errorf(i18n.T("%s 的出口位置测试站要是 http 或 https 链接", "The exit location's site of %s must be an http or https link"), node)
+		}
 	}
 	if s.WebDAVKeepBackups != nil && *s.WebDAVKeepBackups < 0 {
 		return errors.New(i18n.T("保留备份数量需为 0 或更大", "Backups to keep must be 0 or more"))
