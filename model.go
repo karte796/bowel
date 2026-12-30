@@ -6,6 +6,7 @@ package main
 // Snapshot.
 
 import (
+	"net/url"
 	"time"
 
 	"github.com/oboo/moho/internal/devtools"
@@ -367,19 +368,24 @@ type NodeView struct {
 	Provider string `json:"provider"` // provider id
 	Type     string `json:"type"`
 	UDP      bool   `json:"udp"`
-	// Delay of the last test of the default route's main target, in ms; 0
-	// failed or untested (see Tested); of the main target of the one route
-	// that uses the node when there is exactly one, as a home network's node
-	// is measured by its own router then. On has them for another route.
+	// Delay of the last test, in ms; 0 failed or untested (see Tested): of
+	// the node's own site when it has one (TestSite), else of the default
+	// route's main target, or that of the one route alone that uses the node.
+	// On has them for another route.
 	Delay   int    `json:"delay"`
 	Tested  bool   `json:"tested"`
 	Refused bool   `json:"refused,omitempty"` // the test failed by the site's refusal (NodeTest)
 	Error   string `json:"error,omitempty"`   // why the test failed, when known (NodeTest)
 	History []int  `json:"history"`
-	// DelaySite is the host of the target Delay was measured on, "" when
-	// none.
-	DelaySite string  `json:"delaySite,omitempty"`
-	Where     Located `json:"where"`
+	// TestSite is the site the node's delay is measured on, its own or a
+	// route's; "" when none. DelaySite is the host of the one Delay was
+	// measured on.
+	TestSite  string `json:"testSite,omitempty"`
+	DelaySite string `json:"delaySite,omitempty"`
+	// Own is the node's test of its own site (TestSite), when it has one:
+	// what every view shows, whatever route it asks for (On).
+	Own   NodeTest `json:"own,omitempty"`
+	Where Located  `json:"where"`
 	// Ping is how long the node's server takes to answer this computer, in
 	// ms; 0 no answer so far.
 	Ping int `json:"ping"`
@@ -419,12 +425,28 @@ type NodeTest struct {
 	History []int  `json:"history"`
 }
 
-// On is the node with the delays it has on a route's main target.
+// On is the node with the delays it has on a route's main target; or, when
+// the node has a site of its own, with its own: the delay is the node's
+// then, the same in every list it is in.
 func (n NodeView) On(route string) NodeView {
+	if n.TestSite != "" {
+		n.Delay, n.Tested, n.Refused, n.Error, n.History = n.Own.Delay, n.Own.Tested, n.Own.Refused, n.Own.Error, n.Own.History
+		n.DelaySite = hostOf(n.TestSite)
+		return n
+	}
 	if t, ok := n.Routes[route]; ok {
 		n.Delay, n.Tested, n.Refused, n.Error, n.History = t.Delay, t.Tested, t.Refused, t.Error, t.History
+		n.DelaySite = ""
 	}
 	return n
+}
+
+// hostOf is a URL's host, "" when the URL isn't one.
+func hostOf(address string) string {
+	if u, err := url.Parse(address); err == nil {
+		return u.Host
+	}
+	return ""
 }
 
 // DownloadTest is how fast a test file came down through a node, past the

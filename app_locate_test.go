@@ -10,6 +10,7 @@ import (
 	"github.com/oboo/moho/internal/locate"
 	"github.com/oboo/moho/internal/routes"
 	"github.com/oboo/moho/internal/settings"
+	"github.com/oboo/moho/internal/speed"
 )
 
 // TestLocateTargetOfNode: a node's own site, else the default's, else
@@ -70,62 +71,89 @@ func TestSetNodeLocateTarget(t *testing.T) {
 	}
 }
 
-// TestNodeDelayByTheOneRouteThatUsesIt: a node one route alone uses shows
-// that route's main site as what its delay was measured on; a node several
-// or none use keeps the default route's.
-func TestNodeDelayByTheOneRouteThatUsesIt(t *testing.T) {
+// TestNodeTestSiteIsTheNodes: a node with a site of its own shows that
+// site's delay in every list it is in, whichever route asks; a node without
+// one keeps the route's main site, the default route's in the node list.
+func TestNodeTestSiteIsTheNodes(t *testing.T) {
 	a, n := routingApp(t, nil)
 	hk, jp, us := n["HK"].Name, n["JP"].Name, n["US"].Name
 	var home string
+	site := "https://registry.npmmirror.com/-/ping"
 	if err := a.updateSettings(func(s *settings.Settings) {
 		home = s.Routing.AddGroup(s.Rules, "家")
 		s.Routing.SetStrategy(home, routes.ModeFixed, jp)
 		s.Routing.SetStrategy(routes.Default, routes.ModeFixed, hk)
 		s.RouteTargets = map[string][]routes.Target{home: {{Name: "Router", URL: "http://192.168.2.1/"}}}
+		s.NodeTestTargets = map[string]string{jp: site}
 	}); err != nil {
 		t.Fatal(err)
 	}
+	a.testTarget(speed.Target{Node: jp, URL: site})
+	a.readTests()
 	a.refresh()
 	byName := map[string]NodeView{}
 	for _, v := range a.snapshot().Nodes {
 		byName[v.Name] = v
 	}
-	if got := byName[jp].DelaySite; got != "192.168.2.1" {
-		t.Errorf("the home route's node: measured on %q", got)
+	wg := byName[jp]
+	if wg.TestSite != site || wg.DelaySite != "registry.npmmirror.com" || !wg.Own.Tested {
+		t.Errorf("the node's own site: %+v", wg)
 	}
-	if got := byName[hk].DelaySite; got != "cp.cloudflare.com" {
-		t.Errorf("the default route's node: measured on %q", got)
+	// Whichever route asks for the node, it is its own delay.
+	for _, rid := range []string{"", routes.Default, home, "ai"} {
+		if on := wg.On(rid); on.DelaySite != "registry.npmmirror.com" || on.Delay != wg.Own.Delay {
+			t.Errorf("On(%q): %q %d, want its own %q %d", rid, on.DelaySite, on.Delay, "registry.npmmirror.com", wg.Own.Delay)
+		}
 	}
-	if got := byName[us].DelaySite; got != "cp.cloudflare.com" {
-		t.Errorf("a node no route uses: measured on %q", got)
+	if got := byName[hk]; got.TestSite != "" || got.DelaySite != "cp.cloudflare.com" {
+		t.Errorf("a node without a site: %+v", got)
 	}
-	// Several routes: the default route's again.
-	if err := a.updateSettings(func(s *settings.Settings) {
-		s.Routing.SetStrategy(home, routes.ModeFixed, hk)
-	}); err != nil {
+	if got := byName[us]; got.DelaySite != "cp.cloudflare.com" {
+		t.Errorf("a node no route uses: measured on %q", got.DelaySite)
+	}
+	// Following the groups again is the default route's.
+	if err := a.setNodeTestTarget(jp, ""); err != nil {
 		t.Fatal(err)
 	}
 	a.refresh()
 	for _, v := range a.snapshot().Nodes {
-		if v.Name == hk && v.DelaySite != "cp.cloudflare.com" {
-			t.Errorf("a node two routes use: measured on %q", v.DelaySite)
+		if v.Name == jp && (v.TestSite != "" || v.DelaySite != "cp.cloudflare.com") {
+			t.Errorf("after following the groups: %+v", v)
 		}
+	}
+	// speed.Fixed tests a fixed node's own site too.
+	if err := a.setNodeTestTarget(jp, site); err != nil {
+		t.Fatal(err)
+	}
+	px := coreProxies(t, a)
+	var found bool
+	for _, t := range speed.Fixed(px, a.routes(), a.settings.Get()) {
+		if t.Node == jp && t.URL == site {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("Fixed doesn't test the node's own site: %+v", speed.Fixed(px, a.routes(), a.settings.Get()))
 	}
 }
 
 // TestMCPNodesSayTheSiteOfTheDelay: what MCP and the command line answer
-// names the site the delay was measured on: the node's own when no route is
-// asked for, the route's main site otherwise.
+// names the site the delay was measured on: the node's own when it has one,
+// whichever route is asked; the route's otherwise.
 func TestMCPNodesSayTheSiteOfTheDelay(t *testing.T) {
 	snap := Snapshot{
-		Nodes:  []NodeView{{Name: "a", Tested: true, Delay: 40, DelaySite: "192.168.2.1"}},
+		Nodes: []NodeView{
+			{Name: "own", TestSite: "http://192.168.2.1/", Own: NodeTest{Tested: true, Delay: 40}},
+			{Name: "route", Routes: map[string]NodeTest{"g2": {Tested: true, Delay: 70}}},
+		},
 		Routes: []RouteView{{ID: "g2", Main: routes.Target{Name: "CF", URL: "http://cp.cloudflare.com/generate_204"}}},
 	}
-	if got := mcpNodes(snap, "")[0].DelaySite; got != "192.168.2.1" {
-		t.Errorf("no route: %q", got)
+	own, byRoute := mcpNodes(snap, "g2")[0], mcpNodes(snap, "g2")[1]
+	if own.DelaySite != "192.168.2.1" || *own.DelayMs != 40 {
+		t.Errorf("a node's own site under a route: %+v", own)
 	}
-	if got := mcpNodes(snap, "g2")[0].DelaySite; got != "cp.cloudflare.com" {
-		t.Errorf("a route: %q", got)
+	if byRoute.DelaySite != "" || *byRoute.DelayMs != 70 {
+		t.Errorf("a route's site: %+v", byRoute)
 	}
 }
 

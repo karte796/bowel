@@ -201,6 +201,7 @@ func (u *UI) provDialogs(p *pal) {
 	u.provDeleteDialog(p)
 	u.provUseDialog(p)
 	u.locateDialog(p)
+	u.testDialog(p)
 }
 
 // provNarrowW is the least width of a source's detail, beside the

@@ -119,6 +119,11 @@ type Settings struct {
 	// or drops leaves its entry unused, and has it again if the name comes
 	// back; "" in a node's place is the default's.
 	NodeLocateTargets map[string]string `json:"nodeLocateTargets,omitempty"`
+	// NodeTestTargets are the sites particular nodes' delays are measured
+	// on, by node name, wherever the node is shown: a node's delay is then
+	// its own, not a route's main target's. "" in a node's place is the
+	// route's, as every node's was before.
+	NodeTestTargets map[string]string `json:"nodeTestTargets,omitempty"`
 	// CommonRegions are the country codes the 地区 row of every route group
 	// leads with, in this order; none means the regions with the most nodes.
 	// It only says what is shown: no group's range depends on it.
@@ -585,6 +590,7 @@ func (s Settings) Clone() Settings {
 		s.ImportedTestURLs = m
 	}
 	s.NodeLocateTargets = maps.Clone(s.NodeLocateTargets)
+	s.NodeTestTargets = maps.Clone(s.NodeTestTargets)
 	return s
 }
 
@@ -699,6 +705,11 @@ func (s Settings) Validate() error {
 	for node, address := range s.NodeLocateTargets {
 		if u, err := url.Parse(address); address != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
 			return fmt.Errorf(i18n.T("%s 的出口位置测试站要是 http 或 https 链接", "The exit location's site of %s must be an http or https link"), node)
+		}
+	}
+	for node, address := range s.NodeTestTargets {
+		if u, err := url.Parse(address); address != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
+			return fmt.Errorf(i18n.T("%s 的测速站要是 http 或 https 链接", "The test site of %s must be an http or https link"), node)
 		}
 	}
 	if s.WebDAVKeepBackups != nil && *s.WebDAVKeepBackups < 0 {

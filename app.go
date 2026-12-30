@@ -2027,6 +2027,7 @@ func appOnly(old, next settings.Settings) bool {
 	next.MCPPolicy = old.MCPPolicy                                                      // the MCP server's, not the core's
 	next.WebDAVKeepBackups = old.WebDAVKeepBackups                                      // the WebDAV backup's
 	next.LocateTarget, next.NodeLocateTargets = old.LocateTarget, old.NodeLocateTargets // the exit probes', not the core's
+	next.NodeTestTargets = old.NodeTestTargets                                          // the node list's delays', not the core's
 	if routingCoreSame(old.Routing, next.Routing) {                                     // a strategy is a selector's position
 		next.Routing = old.Routing
 	}
@@ -2126,6 +2127,9 @@ func (a *App) updateSettingsAnd(fn func(*settings.Settings), reapply bool) error
 	}
 	if next.LocateTarget != old.LocateTarget || !maps.Equal(next.NodeLocateTargets, old.NodeLocateTargets) {
 		a.relocate(old, next)
+	}
+	if !maps.Equal(next.NodeTestTargets, old.NodeTestTargets) {
+		a.testOwnSites(next) // a node's new site is tested at once
 	}
 	i18n.Set(next.Language)
 	if appearanceOf(next) != appearanceOf(old) && !a.headless {
@@ -2454,6 +2458,40 @@ func (a *App) setNodeLocateTarget(node, address string) error {
 		}
 		s.NodeLocateTargets[node] = address
 	})
+}
+
+// setNodeTestTarget is the site node's delay is measured on from now on,
+// wherever the node is shown; "" is its routes' again.
+func (a *App) setNodeTestTarget(node, address string) error {
+	if address != "" {
+		if u, err := url.Parse(address); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return errors.New(i18n.T("测速站要是 http 或 https 链接", "The test site must be an http or https link"))
+		}
+	}
+	return a.updateSettings(func(s *settings.Settings) {
+		if address == "" {
+			delete(s.NodeTestTargets, node)
+			if len(s.NodeTestTargets) == 0 {
+				s.NodeTestTargets = nil
+			}
+			return
+		}
+		if s.NodeTestTargets == nil {
+			s.NodeTestTargets = map[string]string{}
+		}
+		s.NodeTestTargets[node] = address
+	})
+}
+
+// testOwnSites tests each node that has a site of its own on it, once: a
+// site just chosen has no test to show.
+func (a *App) testOwnSites(s settings.Settings) {
+	go func() {
+		for node, site := range s.NodeTestTargets {
+			a.testTarget(speed.Target{Node: node, URL: site})
+		}
+		a.readTests()
+	}()
 }
 
 // relocate measures again the nodes whose exit is asked of another site

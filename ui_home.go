@@ -81,6 +81,8 @@ type homeUI struct {
 	locateNode *ui.Signal[string]
 	locateNew  *ui.Signal[string]
 	locateErr  *ui.Signal[string]
+	// The dialog asking for a node's own test site.
+	siteOpen *ui.Signal[bool]
 	// The download test's dialog: open while it asks, with what it would
 	// test.
 	bwOpen *ui.Signal[bool]
@@ -127,7 +129,8 @@ func newHomeUI() homeUI {
 		nodeHold: ui.NewSignal(false), picking: ui.NewSignal(""), regionsEdit: ui.NewSignal(false),
 		targetsOpen: ui.NewSignal(false), targetsNew: ui.NewSignal(""), targetsErr: ui.NewSignal(""),
 		locateOpen: ui.NewSignal(false), locateNode: ui.NewSignal(""), locateNew: ui.NewSignal(""), locateErr: ui.NewSignal(""),
-		bwOpen: ui.NewSignal(false), devOpen: ui.NewSignal(false),
+		siteOpen: ui.NewSignal(false),
+		bwOpen:   ui.NewSignal(false), devOpen: ui.NewSignal(false),
 		paused: ui.NewSignalFunc[[]Event](nil, nil),
 		plain:  ui.NewSignal(false),
 		hist:   ui.NewSignalFunc[[]Tick](nil, nil),
@@ -633,6 +636,7 @@ func (u *UI) homePage(p *pal) {
 			u.gwAutoDialog(p)
 		}
 		u.locateDialog(p)
+		u.testDialog(p)
 	})
 	if u.shell == "main" {
 		u.mapHeadView(func() ui.Rect { return lay.Get().final[mapCellAt] }, func() bool { return u.mapUnderBar(lay.Get()) })

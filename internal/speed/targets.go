@@ -21,15 +21,22 @@ func Tested(p mihomo.Proxy, url string) time.Time {
 }
 
 // Fixed are the nodes the routes are fixed on, each with its route's main
-// target: what no group of the core chooses, and so none keeps tested.
+// target: what no group of the core chooses, and so none keeps tested. A
+// node with a site of its own is tested by it too, once, wherever it is
+// fixed: that test is its delay in every list.
 func Fixed(px map[string]mihomo.Proxy, all []routes.Route, s settings.Settings) []Target {
 	var out []Target
+	own := map[string]bool{}
 	for _, r := range all {
 		if !r.NodeGroups() {
 			continue
 		}
 		if n := px[routes.Group(r)].Now; strings.Contains(n, core.NodeSep) && !routes.Internal(r, n) {
 			out = append(out, Target{Node: n, URL: s.TargetsOf(r.ID)[0].URL})
+			if site := s.NodeTestTargets[n]; site != "" && !own[n] {
+				own[n] = true
+				out = append(out, Target{Node: n, URL: site})
+			}
 		}
 	}
 	return out

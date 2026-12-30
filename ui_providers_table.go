@@ -963,7 +963,7 @@ func (u *UI) provNodeRow(p *pal, r provNode, group string) {
 						return ""
 					})
 				}
-				place.ContextMenu(u.locateMenu(n.Name)) // the site the exit is measured through
+				place.ContextMenu(u.nodeMenu(n.Name)) // the node's test site, and the site its exit is measured through
 				locTag(p, n.Where.Source)
 			},
 			func() {

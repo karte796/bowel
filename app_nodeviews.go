@@ -2,7 +2,6 @@ package main
 
 import (
 	"maps"
-	"net/url"
 	"reflect"
 	"slices"
 	"sync"
@@ -47,6 +46,7 @@ type nodeInputs struct {
 
 	locating    map[string]bool   // a copy
 	mains, own  map[string]string // each route's main target, and those of an imported group's own
+	sites       map[string]string // the nodes' own test sites
 	source      string            // routingSource
 	stale       time.Duration
 	lang        string
@@ -59,6 +59,7 @@ type nodeInputs struct {
 func (in *nodeInputs) same(w *nodeInputs) bool {
 	return sameMap(in.px, w.px) && sameMap(in.provNodes, w.provNodes) && sameMap(in.pings, w.pings) && sameMap(in.bandwidth, w.bandwidth) &&
 		maps.Equal(in.locating, w.locating) && maps.Equal(in.mains, w.mains) && maps.Equal(in.own, w.own) &&
+		maps.Equal(in.sites, w.sites) &&
 		in.source == w.source && in.stale == w.stale && in.lang == w.lang &&
 		in.providers == w.providers && in.exits == w.exits && in.nameLookups == w.nameLookups
 }
@@ -82,6 +83,7 @@ func (a *App) nodeInputs(in nodeInputs, s settings.Settings) nodeInputs {
 	in.providers, in.exits, in.nameLookups = a.providers.Gen(), a.loc.Gen(), a.names.changes()
 	in.mains, in.own = mainURLs(s), a.routeURLs(s) // own: of imported groups the user gave one
 	maps.Copy(in.mains, in.own)
+	in.sites = s.NodeTestTargets
 	in.source, in.lang = routingSource(s), i18n.Lang()
 	in.stale, in.at = speed.StaleAfter(s.HealthInterval, s.URLTestInterval), time.Now()
 	return in
@@ -156,17 +158,17 @@ func (a *App) nodeView(in *nodeInputs, name, provider string, composite bool) No
 		}
 		v.Routes[id] = t
 	}
-	// The delay is the default route's, as it always was, unless one route
-	// alone uses the node: then it is that route's, measured by the site
-	// that route is tested on, as a home network's node by its own router.
-	rid := routes.Default
-	if used := a.usedBy(in.px, name); len(used) == 1 {
-		rid = used[0]
-	}
-	t := v.Routes[rid]
+	// A node with a site of its own is measured by it, and that is its
+	// delay wherever it is shown (NodeView.On); otherwise the delay is the
+	// default route's, as it always was.
+	t := v.Routes[routes.Default]
 	v.Delay, v.Tested, v.Refused, v.Error = t.Delay, t.Tested, t.Refused, t.Error
-	if u, err := url.Parse(in.mains[rid]); err == nil {
-		v.DelaySite = u.Host
+	if site := in.sites[name]; site != "" {
+		v.TestSite = site
+		v.Own = nodeTest(&a.refused, name, site, p, in.stale, in.at)
+		v = v.On(routes.Default)
+	} else {
+		v.DelaySite = hostOf(in.mains[routes.Default])
 	}
 	if t.History != nil {
 		v.History = t.History
@@ -190,21 +192,6 @@ func (a *App) nodeView(in *nodeInputs, name, provider string, composite bool) No
 	}
 	v.Where = a.whereIs(in, name)
 	return v
-}
-
-// usedBy are the routes whose exit is node now, in the order of the route
-// list; the direct and rejecting ones have no node.
-func (a *App) usedBy(px map[string]mihomo.Proxy, node string) []string {
-	var out []string
-	for _, r := range a.routes() {
-		if r.Direct {
-			continue
-		}
-		if currentNode(px, r) == node {
-			out = append(out, r.ID)
-		}
-	}
-	return out
 }
 
 // whereIs is where a node exits, as far as is known.

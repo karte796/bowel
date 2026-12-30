@@ -7,6 +7,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -43,6 +44,67 @@ func (u *UI) setLocateTarget(node, address string) {
 	}
 }
 
+// TestPresets are the sites the UI offers for a node's delay: Cloudflare's
+// 204, the npm mirror's ping (in China, light and steady), and a router's
+// own page.
+var TestPresets = []string{
+	"http://cp.cloudflare.com/generate_204",
+	"https://registry.npmmirror.com/-/ping",
+	"http://192.168.2.1/",
+}
+
+func testLabel(address string) string {
+	if u, err := url.Parse(address); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return address
+}
+
+// nodeMenu is the menu of a node's row: its test site, and the site its
+// exit location is measured through.
+func (u *UI) nodeMenu(node string) func(m *ui.Menu) {
+	return func(m *ui.Menu) {
+		m.Submenu(i18n.T("测速站", "Test site"), u.testSiteMenu(node))
+		m.Submenu(i18n.T("测试位置", "Test location"), u.locateMenu(node))
+	}
+}
+
+// testSiteMenu is the menu of the site a node's delay is measured on: the
+// routes', the presets, and a dialog for another address.
+func (u *UI) testSiteMenu(node string) func(m *ui.Menu) {
+	return func(m *ui.Menu) {
+		current := u.shownSettings().NodeTestTargets[node]
+		m.Item(i18n.T("跟随分组", "By the group's")).ID("test:default").Radio(current == "").
+			Subtitle(i18n.T("在哪个分组里就按那个分组的测速站", "Measured on whichever group's site it is listed under")).
+			OnClick(func() { u.setTestTarget(node, "") })
+		m.Separator()
+		for _, address := range TestPresets {
+			address := address
+			m.Item(testLabel(address)).ID("test:" + address).Radio(current == address).Subtitle(address).
+				OnClick(func() { u.setTestTarget(node, address) })
+		}
+		if current != "" && !slices.Contains(TestPresets, current) {
+			m.Item(testLabel(current)).ID("test:" + current).Radio(true).Subtitle(current).
+				OnClick(func() { u.setTestTarget(node, current) })
+		}
+		m.Separator()
+		m.Item(i18n.T("自定义…", "Custom…")).ID("test:custom").
+			Subtitle(i18n.T("填一个地址，所有分组里都按它测", "An address of your own, measured by it in every group")).
+			OnClick(func() { u.openTestDialog(node) })
+	}
+}
+
+// setTestTarget has node's delay measured on address from now on, "" being
+// its routes' again; the node is tested at once.
+func (u *UI) setTestTarget(node, address string) {
+	if u.app == nil {
+		return
+	}
+	if err := u.app.setNodeTestTarget(node, address); err != nil {
+		u.setToast(err.Error())
+	}
+}
+
 // locateMenu is the menu of a node's exit location: the default, the
 // presets, and a dialog for another address.
 func (u *UI) locateMenu(node string) func(m *ui.Menu) {
@@ -58,10 +120,65 @@ func (u *UI) locateMenu(node string) func(m *ui.Menu) {
 				OnClick(func() { u.setLocateTarget(node, t.URL) })
 		}
 		m.Separator()
-		m.Item(i18n.T("测试位置…", "Test location…")).ID("locate:custom").
+		m.Item(i18n.T("自定义…", "Custom…")).ID("locate:custom").
 			Subtitle(i18n.T("换一个站点，或填一个地址", "Another site, or an address of your own")).
 			OnClick(func() { u.openLocateDialog(node) })
 	}
+}
+
+// openTestDialog is the dialog for a test site of the node's own.
+func (u *UI) openTestDialog(node string) {
+	h := &u.home
+	h.locateNode.Set(node)
+	h.locateNew.Set("")
+	h.locateErr.Set("")
+	h.siteOpen.Set(true)
+}
+
+// testDialog asks for the address a node's delay is to be measured on.
+func (u *UI) testDialog(p *pal) {
+	h := &u.home
+	ui.Dialog(h.siteOpen, func(panel ui.Element) {
+		panel.Key("test-site-dialog")
+		dialogBox(panel, p, 460, func() {
+			node := h.locateNode.Peek()
+			name := node
+			if n, ok := u.node(node); ok {
+				name = n.Display
+			}
+			dialogTitle(p, func() string {
+				return fmt.Sprintf(i18n.T("%s 的测速站", "Test site of %s"), name)
+			})
+			dialogText(p, i18n.T("经这个节点打开它量延迟，在所有分组里都按它显示。自动选点仍按各分组自己的测速站。", "Opened through the node to time its delay, shown so in every group. Automatic choice still goes by each group's own site."))
+			add := func() {
+				address := strings.TrimSpace(h.locateNew.Peek())
+				if address == "" {
+					return
+				}
+				if u, err := url.Parse(address); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+					h.locateErr.Set(i18n.T("要写成 http 或 https 链接", "Write it as an http or https link"))
+					return
+				}
+				h.locateNew.Set("")
+				h.locateErr.Set("")
+				u.setTestTarget(h.locateNode.Peek(), address)
+				h.siteOpen.Set(false)
+			}
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				label := i18n.T("网址，比如 https://registry.npmmirror.com/-/ping", "An address, like https://registry.npmmirror.com/-/ping")
+				in := ui.TextInput(h.locateNew).Placeholder(label).OnSubmit(add)
+				ctlField(in.Key("test-new").Label(label), p, ctlM).Style(style.Grow(1), style.Shrink(1), style.Basis(0), style.MinWidth(0))
+				button(p, i18n.T("用这个", "Use this"), ctlPlain, ctlM).Disabled(func() bool { return strings.TrimSpace(h.locateNew.Get()) == "" }).OnClick(add)
+			})
+			ui.Show(func() bool { return h.locateErr.Get() != "" }, func() {
+				ui.Text(h.locateErr.Get()).Style(style.FontSize(textMeta), style.TextColor(p.signal))
+			})
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Spacer()
+				button(p, i18n.T("取消", "Cancel"), ctlPlain, ctlM).OnClick(func() { h.siteOpen.Set(false) })
+			})
+		})
+	})
 }
 
 // openLocateDialog opens the site dialog of node.

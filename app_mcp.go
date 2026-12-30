@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -719,11 +718,6 @@ func mcpNodes(snap Snapshot, route string) []mcpNode {
 			v.DelayMs, v.RefusedBySite, v.Error = &d, n.Refused, n.Error
 		}
 		v.DelaySite = n.DelaySite
-		if route != "" {
-			if u, err := url.Parse(snap.route(route).Main.URL); err == nil {
-				v.DelaySite = u.Host
-			}
-		}
 		if p := n.Where.Place; p != nil {
 			v.Where = strings.TrimSpace(p.Country + " " + p.City + " (" + n.Where.Source + ")")
 		}
